@@ -19,12 +19,13 @@ export default function App() {
 
   const load = useCallback(async () => {
     try {
-      const [s,o] = await Promise.all([fetch(API+'/api/sources'),fetch(API+'/api/odds')])
+      const [s,o,p] = await Promise.all([fetch(API+'/api/sources'),fetch(API+'/api/odds'),fetch(API+'/api/opportunities')])
       if(!s.ok || !o.ok) throw new Error('Backend cavab vermədi')
       setSources(await s.json())
       const data = await o.json()
       setSnapshots(data.sources || [])
       setErrors(data.errors || {})
+      if(p.ok) setOpportunities((await p.json()).opportunities || [])
       setMessage('Backend bağlantısı aktivdir')
     } catch(e) { setMessage(e instanceof Error ? e.message : 'Backend əlçatan deyil') }
   },[])
