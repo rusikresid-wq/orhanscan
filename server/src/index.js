@@ -2,6 +2,7 @@ import 'dotenv/config';
 import express from 'express';
 import cors from 'cors';
 import path from 'node:path';
+import fs from 'node:fs';
 import { BrowserSource } from './connectors/browserSource.js';
 import { scanEvents } from './engine.js';
 
@@ -30,7 +31,10 @@ const sources = {
 };
 const snapshots = {};
 const errors = {};
+const eventsFile = path.join(profile, 'normalized-events.json');
+fs.mkdirSync(profile, { recursive: true });
 let normalizedEvents = [];
+try { normalizedEvents = JSON.parse(fs.readFileSync(eventsFile, 'utf8')); } catch { normalizedEvents = []; }
 const maxOddsAgeMs = Math.max(5000, Number(process.env.MAX_ODDS_AGE_MS ?? 30000));
 
 app.use('/api', (req, res, next) => {
@@ -61,14 +65,15 @@ app.post('/api/events', (req, res) => {
     if (!event.eventId || !event.name || !event.settlementKey || !Array.isArray(event.states) || !event.states.length || !Array.isArray(event.bets)) {
       return res.status(400).json({ error: 'Each event requires eventId, name, settlementKey, states and bets' });
     }
-    if (!event.observedAt || Math.abs(now - Date.parse(event.observedAt)) > maxOddsAgeMs) {
+    if (!event.observedAt || !Number.isFinite(Date.parse(event.observedAt)) || Math.abs(now - Date.parse(event.observedAt)) > maxOddsAgeMs) {
       return res.status(400).json({ error: 'Every event must have a fresh observedAt timestamp within MAX_ODDS_AGE_MS' });
     }
-    if (event.bets.some(b => !b.bookmaker || !b.selection || !b.observedAt || Math.abs(now - Date.parse(b.observedAt)) > maxOddsAgeMs || b.verified !== true)) {
+    if (event.bets.some(b => !b.bookmaker || !b.selection || !b.observedAt || !Number.isFinite(Date.parse(b.observedAt)) || Math.abs(now - Date.parse(b.observedAt)) > maxOddsAgeMs || b.verified !== true)) {
       return res.status(400).json({ error: 'Every bet must have bookmaker, selection, fresh observedAt and verified=true' });
     }
   }
   normalizedEvents = incoming;
+  fs.writeFileSync(eventsFile, JSON.stringify(normalizedEvents, null, 2), { mode: 0o600 });
   appState.lastScanAt = new Date().toISOString();
   const opportunities = scanEvents(normalizedEvents);
   res.json({ accepted: normalizedEvents.length, opportunities: opportunities.length, results: opportunities });
@@ -118,7 +123,7 @@ app.post('/api/scan', async (_req, res) => {
     }
   }
   appState.lastScanAt = new Date().toISOString();
-  res.json({ scannedAt: appState.lastScanAt, results, opportunities: [] });
+  res.json({ scannedAt: appState.lastScanAt, results, opportunities: scanEvents(normalizedEvents) });
 });
 
 app.post('/api/engine/preview', (req, res) => {
