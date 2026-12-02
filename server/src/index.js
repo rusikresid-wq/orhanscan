@@ -30,22 +30,52 @@ const sources = {
 };
 const snapshots = {};
 const errors = {};
+let normalizedEvents = [];
+const maxOddsAgeMs = Math.max(5000, Number(process.env.MAX_ODDS_AGE_MS ?? 30000));
+
+app.use('/api', (req, res, next) => {
+  if (req.method === 'GET' || req.method === 'HEAD' || req.path === '/health') return next();
+  const expected = process.env.ADMIN_API_TOKEN;
+  if (!expected) return res.status(503).json({ error: 'ADMIN_API_TOKEN is not configured; write endpoints are disabled.' });
+  const supplied = req.get('authorization')?.replace(/^Bearer\\s+/i, '');
+  if (!supplied || supplied.length !== expected.length || ![...supplied].reduce((ok, ch, i) => ok & (ch.charCodeAt(0) === expected.charCodeAt(i)), 1)) {
+    return res.status(401).json({ error: 'Unauthorized' });
+  }
+  next();
+});
 const appState = { startedAt: new Date().toISOString(), lastScanAt: null };
 
-app.get('/api/health', (_req, res) => res.json({ ok: true, app: 'OrhanScan', version: '0.2.0', ...appState }));
+app.get('/api/health', (_req, res) => res.json({ ok: true, app: 'OrhanScan', version: '0.3.0', ...appState }));
 app.get('/api/sources', (_req, res) => res.json(Object.values(sources).map(source => source.status())));
 app.get('/api/odds', (_req, res) => res.json({
   sources: Object.keys(snapshots).map(key => snapshots[key]),
   errors,
   disclaimer: 'Source rows are raw observations. They are not verified or match-normalized until an explicit mapper validates event, market, selection and settlement rules.'
 }));
-app.get('/api/opportunities', (_req, res) => {
-  const events = [];
-  for (const snap of Object.values(snapshots)) {
-    if (!snap?.verifiedEvents) continue;
-    events.push(...snap.verifiedEvents);
+app.get('/api/events', (_req, res) => res.json({ count: normalizedEvents.length, events: normalizedEvents }));
+app.post('/api/events', (req, res) => {
+  const incoming = req.body?.events;
+  if (!Array.isArray(incoming) || incoming.length > 500) return res.status(400).json({ error: 'events must be an array with at most 500 entries' });
+  const now = Date.now();
+  for (const event of incoming) {
+    if (!event.eventId || !event.name || !event.settlementKey || !Array.isArray(event.states) || !event.states.length || !Array.isArray(event.bets)) {
+      return res.status(400).json({ error: 'Each event requires eventId, name, settlementKey, states and bets' });
+    }
+    if (!event.observedAt || Math.abs(now - Date.parse(event.observedAt)) > maxOddsAgeMs) {
+      return res.status(400).json({ error: 'Every event must have a fresh observedAt timestamp within MAX_ODDS_AGE_MS' });
+    }
+    if (event.bets.some(b => !b.bookmaker || !b.selection || !b.observedAt || Math.abs(now - Date.parse(b.observedAt)) > maxOddsAgeMs || b.verified !== true)) {
+      return res.status(400).json({ error: 'Every bet must have bookmaker, selection, fresh observedAt and verified=true' });
+    }
   }
-  res.json({ generatedAt: new Date().toISOString(), count: scanEvents(events).length, opportunities: scanEvents(events) });
+  normalizedEvents = incoming;
+  appState.lastScanAt = new Date().toISOString();
+  const opportunities = scanEvents(normalizedEvents);
+  res.json({ accepted: normalizedEvents.length, opportunities: opportunities.length, results: opportunities });
+});
+app.get('/api/opportunities', (_req, res) => {
+  const opportunities = scanEvents(normalizedEvents);
+  res.json({ generatedAt: new Date().toISOString(), count: opportunities.length, opportunities });
 });
 
 app.post('/api/sources/:source/connect', async (req, res) => {
