@@ -1,0 +1,13 @@
+{
+  "id": "/",
+  "name": "OrhanScan — Smart Arbitrage Scanner",
+  "short_name": "OrhanScan",
+  "description": "Live odds monitoring and settlement-aware arbitrage analysis",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#080e16",
+  "theme_color": "#080e16",
+  "icons": [{ "src": "/orhanscan.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }]
+}
