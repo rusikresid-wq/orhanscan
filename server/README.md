@@ -36,7 +36,7 @@ The connector deliberately refuses to infer odds from arbitrary page text. Site 
 - `POST /api/sources/{sportmarket|etopaz}/connect`
 - `POST /api/sources/{sportmarket|etopaz}/scan`
 - `POST /api/scan`
-- `POST /api/engine/preview`
+- `GET /api/events` (verified normalized event feed)\n- `POST /api/events` (authenticated verified event feed import)\n- `POST /api/engine/preview`
 
 ## Safety and correctness
 
