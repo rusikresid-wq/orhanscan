@@ -14,6 +14,8 @@ export default function App() {
   const [busy,setBusy] = useState('')
   const [message,setMessage] = useState('Backend ilə əlaqə gözlənilir')
   const [lastScan,setLastScan] = useState<string|null>(null)
+  const [apiToken,setApiToken] = useState(()=>sessionStorage.getItem('orhanscan-token') || '')
+  const authHeaders = () => apiToken ? { Authorization: 'Bearer '+apiToken } : {}
 
   const load = useCallback(async () => {
     try {
@@ -32,7 +34,7 @@ export default function App() {
   async function connect(id:string) {
     setBusy(id)
     try {
-      const r=await fetch(API+'/api/sources/'+id+'/connect',{method:'POST'})
+      const r=await fetch(API+'/api/sources/'+id+'/connect',{method:'POST',headers:authHeaders()})
       const data=await r.json()
       if(!r.ok) throw new Error(data.error || 'Bağlantı alınmadı')
       setMessage(data.message || 'Mənbə qoşuldu')
@@ -44,7 +46,7 @@ export default function App() {
   async function scan() {
     setBusy('scan')
     try {
-      const r=await fetch(API+'/api/scan',{method:'POST'})
+      const r=await fetch(API+'/api/scan',{method:'POST',headers:authHeaders()})
       const data=await r.json()
       if(!r.ok) throw new Error(data.error || 'Skan alınmadı')
       setLastScan(data.scannedAt)
@@ -73,6 +75,7 @@ export default function App() {
       <div className="content">
         <div className="welcome"><div><div className="eyebrow"><Activity size={14}/> REAL MƏNBƏ MONİTORİNQİ</div><h1>Canlı <em>skaner</em></h1><p>İcazəli mənbələrdən əmsalları oxu, uyğun bazarları yoxla və arbitrajı hesabla.</p></div><button className="date-btn" onClick={scan} disabled={busy==='scan'}><RefreshCw size={16}/> {busy==='scan'?'Yoxlanılır':'İndi skan et'}</button></div>
         <div className="warning"><CircleAlert size={18}/><div><b>Doğrulama qaydası</b><span>Yalnız hadisə, seçim və hesablaşma qaydaları tam uyğunlaşdırılmış təzə əmsallar arbitraj hesabına daxil ediləcək. Xam səhifə məlumatı fürsət deyil.</span></div></div>
+        <section className="token-panel"><div><b>Admin API token</b><small>Yalnız VPS-də yaratdığın tokeni daxil et. Brauzer sessiyasında saxlanılır.</small></div><input type="password" value={apiToken} placeholder="ADMIN_API_TOKEN" onChange={e=>{setApiToken(e.target.value);sessionStorage.setItem("orhanscan-token",e.target.value)}} autoComplete="off" /></section>
         <section className="stats">
           <div className="stat-card"><div className="stat-head">Təsdiqlənmiş fürsətlər</div><div className="stat-value">{opportunities.length}</div><div className="stat-foot">Yalnız yoxlanmış settlement state-lər</div></div>
           <div className="stat-card"><div className="stat-head">Mənbələr qoşulub</div><div className="stat-value">{sources.filter(s=>s.connected).length}/2</div><div className="stat-foot">SportMarket və eTopaz</div></div>
