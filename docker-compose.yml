@@ -1,0 +1,24 @@
+services:
+  api:
+    build: ./server
+    restart: unless-stopped
+    env_file: ./server/.env
+    environment:
+      HOST: 0.0.0.0
+      PORT: 8787
+      BROWSER_DATA_DIR: /var/lib/orhanscan/browser-profile
+    volumes:
+      - orhanscan_browser:/var/lib/orhanscan
+    expose: ["8787"]
+    security_opt: ["no-new-privileges:true"]
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        VITE_API_URL: /api
+    restart: unless-stopped
+    ports: ["8080:80"]
+    depends_on: [api]
+volumes:
+  orhanscan_browser:
