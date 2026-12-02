@@ -99,6 +99,21 @@ app.post('/api/engine/preview', (req, res) => {
 function scanEventsFn(events) { return scanEvents(events); }
 
 const port = Number(process.env.PORT ?? 8787);
+const pollMs = Math.max(5000, Number(process.env.POLL_INTERVAL_MS ?? 15000));
+setInterval(async () => {
+  for (const [key, source] of Object.entries(sources)) {
+    if (!source.status().connected) continue;
+    try {
+      const snapshot = await source.snapshot();
+      snapshots[key] = snapshot;
+      errors[key] = null;
+      appState.lastScanAt = new Date().toISOString();
+    } catch (error) {
+      errors[key] = error.message;
+    }
+  }
+}, pollMs);
+
 app.listen(port, process.env.HOST ?? '0.0.0.0', () => {
   console.log(`OrhanScan API listening on :${port}`);
 });
