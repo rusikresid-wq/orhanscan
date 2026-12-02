@@ -1,102 +1,94 @@
-import { useMemo, useState } from 'react'
-import { Activity, ArrowDownUp, Bell, CalendarDays, CheckCircle2, ChevronDown, CircleHelp, Clock3, Crosshair, Filter, LockKeyhole, Menu, RefreshCw, Search, ShieldCheck, Sparkles, TrendingUp, Wallet } from 'lucide-react'
+import { useCallback, useEffect, useState } from 'react'
+import { Activity, Bell, CalendarDays, CircleAlert, Crosshair, ExternalLink, LockKeyhole, RefreshCw, ShieldCheck, Wifi, WifiOff } from 'lucide-react'
 
-type Outcome = '1' | 'X' | '2'
-type Book = 'SportMarket' | 'eTopaz'
-type Price = { id: string; book: Book; outcome: Outcome; odds: string }
-const initial: Price[] = [
-  { id: 'a', book: 'SportMarket', outcome: '1', odds: '2.18' },
-  { id: 'b', book: 'SportMarket', outcome: 'X', odds: '3.40' },
-  { id: 'c', book: 'SportMarket', outcome: '2', odds: '3.55' },
-  { id: 'd', book: 'eTopaz', outcome: '1', odds: '2.12' },
-  { id: 'e', book: 'eTopaz', outcome: 'X', odds: '3.65' },
-  { id: 'f', book: 'eTopaz', outcome: '2', odds: '3.70' },
-]
-const outcomes: Outcome[] = ['1', 'X', '2']
+const API = import.meta.env.VITE_API_URL || 'http://localhost:8787'
+type Source = { source:string; connected:boolean; url:string; lastError:string|null; lastSnapshotAt:string|null; rowCount:number; authenticated:boolean }
+type Snapshot = { source:string; observedAt:string; rowCount:number; rows:Array<{rawOdds:string;odds:number;selection:string;eventText:string;marketText:string; suspended:boolean}>; verified:boolean; note:string }
+type Opportunity = { event:unknown; opportunity:{ guaranteedRoiPercent:number; allocations:Array<{bookmaker:string;selection:string;odds:number;stakePerUnit:number}>; payoutByState:Record<string,number> } }
 
-function App() {
-  const [prices, setPrices] = useState(initial)
-  const [stake, setStake] = useState('100')
-  const [filter, setFilter] = useState('all')
-  const [notice, setNotice] = useState('Nümunə əmsallar — canlı məlumat deyil')
-  const [menu, setMenu] = useState(false)
+export default function App() {
+  const [sources,setSources] = useState<Source[]>([])
+  const [snapshots,setSnapshots] = useState<Snapshot[]>([])
+  const [opportunities,setOpportunities] = useState<Opportunity[]>([])
+  const [errors,setErrors] = useState<Record<string,string|null>>({})
+  const [busy,setBusy] = useState('')
+  const [message,setMessage] = useState('Backend ilə əlaqə gözlənilir')
+  const [lastScan,setLastScan] = useState<string|null>(null)
 
-  const best = useMemo(() => outcomes.map(outcome => {
-    const candidates = prices.filter(p => p.outcome === outcome && Number(p.odds) > 1 && Number.isFinite(Number(p.odds)))
-    return candidates.sort((a, b) => Number(b.odds) - Number(a.odds))[0]
-  }), [prices])
+  const load = useCallback(async () => {
+    try {
+      const [s,o] = await Promise.all([fetch(API+'/api/sources'),fetch(API+'/api/odds')])
+      if(!s.ok || !o.ok) throw new Error('Backend cavab vermədi')
+      setSources(await s.json())
+      const data = await o.json()
+      setSnapshots(data.sources || [])
+      setErrors(data.errors || {})
+      setMessage('Backend bağlantısı aktivdir')
+    } catch(e) { setMessage(e instanceof Error ? e.message : 'Backend əlçatan deyil') }
+  },[])
 
-  const calculation = useMemo(() => {
-    const valid = best.every(Boolean)
-    const inverseSum = valid ? best.reduce((sum, p) => sum + 1 / Number(p!.odds), 0) : Infinity
-    const total = Math.max(0, Number(stake) || 0)
-    const arb = valid && inverseSum > 0 && inverseSum < 1
-    const stakes = valid ? best.map(p => total * (1 / Number(p!.odds)) / inverseSum) : []
-    const payouts = valid ? best.map((p, i) => stakes[i] * Number(p!.odds)) : []
-    const minPayout = payouts.length ? Math.min(...payouts) : 0
-    const profit = minPayout - total
-    return { valid, inverseSum, arb, stakes, minPayout, profit, roi: total > 0 ? profit / total * 100 : 0 }
-  }, [best, stake])
+  useEffect(() => { load(); const t=setInterval(load,10000); return ()=>clearInterval(t) },[load])
 
-  function updatePrice(id: string, odds: string) {
-    setPrices(current => current.map(p => p.id === id ? { ...p, odds } : p))
-    setNotice('Əmsallar əl ilə dəyişdirilib · yoxlanılmayıb')
+  async function connect(id:string) {
+    setBusy(id)
+    try {
+      const r=await fetch(API+'/api/sources/'+id+'/connect',{method:'POST'})
+      const data=await r.json()
+      if(!r.ok) throw new Error(data.error || 'Bağlantı alınmadı')
+      setMessage(data.message || 'Mənbə qoşuldu')
+      await load()
+    } catch(e) { setMessage(e instanceof Error ? e.message : 'Xəta') }
+    finally { setBusy('') }
   }
 
-  const filtered = prices.filter(p => filter === 'all' || p.book === filter)
-  const money = (n: number) => n.toFixed(2) + ' ₼'
+  async function scan() {
+    setBusy('scan')
+    try {
+      const r=await fetch(API+'/api/scan',{method:'POST'})
+      const data=await r.json()
+      if(!r.ok) throw new Error(data.error || 'Skan alınmadı')
+      setLastScan(data.scannedAt)
+      setMessage('Mənbələr yoxlanıldı. Yalnız təsdiqlənmiş bazarlar fürsət kimi göstərilir.')
+      await load()
+      const op=await fetch(API+'/api/opportunities')
+      if(op.ok) setOpportunities((await op.json()).opportunities || [])
+    } catch(e) { setMessage(e instanceof Error ? e.message : 'Skan xətası') }
+    finally { setBusy('') }
+  }
 
+  const fmt=(value:string|null)=>value?new Date(value).toLocaleString('az-AZ'):'Hələ yoxdur'
+  const title=(id:string)=>id==='sportmarket'?'SportMarket':'eTopaz'
   return <div className="shell">
-    <aside className={menu ? 'sidebar open' : 'sidebar'}>
+    <aside className="sidebar">
       <div className="brand"><div className="brand-mark"><Crosshair size={25}/></div><div><b>ORHAN<span>SCAN</span></b><small>SMART ARBITRAGE</small></div></div>
       <div className="side-label">ƏSAS MENYU</div>
-      <a className="nav active"><Activity size={18}/> İcmal</a>
-      <a className="nav"><Search size={18}/> Fürsət axtarışı</a>
-      <a className="nav"><CalendarDays size={18}/> Oyun cədvəli</a>
-      <a className="nav"><Wallet size={18}/> Mərc kalkulyatoru</a>
-      <div className="side-label second">TƏNZİMLƏMƏLƏR</div>
+      <a className="nav active"><Activity size={18}/> Canlı monitorinq</a>
+      <a className="nav"><CalendarDays size={18}/> Oyunlar və bazarlar</a>
       <a className="nav"><Bell size={18}/> Bildirişlər</a>
-      <a className="nav"><LockKeyhole size={18}/> Hesab bağlantıları</a>
-      <div className="sidebar-bottom"><div className="secure"><ShieldCheck size={17}/><span><b>Təhlükəsiz rejim</b><small>Yalnız analiz · mərc etmir</small></span></div><small className="version">ORHANSCAN v0.1.0</small></div>
+      <a className="nav"><LockKeyhole size={18}/> Mənbə bağlantıları</a>
+      <div className="sidebar-bottom"><div className="secure"><ShieldCheck size={17}/><span><b>Yalnız analiz</b><small>Avtomatik mərc yoxdur</small></span></div><small className="version">ORHANSCAN v0.2.0</small></div>
     </aside>
-
     <main className="main">
-      <header className="topbar"><button className="icon-btn mobile-menu" onClick={() => setMenu(!menu)}><Menu/></button><div className="crumb">İcmal <span>/</span> <b>Arbitraj skaneri</b></div><div className="top-actions"><span className="live-dot"/> <span className="muted">Sistem hazırdır</span><button className="icon-btn"><Bell size={18}/></button><div className="avatar">OS</div></div></header>
+      <header className="topbar"><div className="crumb">OrhanScan <span>/</span> <b>Canlı monitorinq</b></div><div className="top-actions"><span className="live-dot"/><span className="muted">{message}</span></div></header>
       <div className="content">
-        <div className="welcome"><div><div className="eyebrow"><Sparkles size={14}/> AĞILLI ƏMSAL ANALİZİ</div><h1>Arbitraj <em>İcmalı</em></h1><p>İki bukmeker arasında əmsalları müqayisə et və mümkün fərqləri tap.</p></div><button className="date-btn"><CalendarDays size={16}/> Bu gün <ChevronDown size={15}/></button></div>
-
-        <div className="warning"><div className="warning-icon"><CircleHelp size={17}/></div><div><b>Demo rejim</b><span>{notice}. Real fürsət kimi qəbul etmə. Canlı skan hələ qoşulmayıb.</span></div><span className="demo-tag">DEMO</span></div>
-
+        <div className="welcome"><div><div className="eyebrow"><Activity size={14}/> REAL MƏNBƏ MONİTORİNQİ</div><h1>Canlı <em>skaner</em></h1><p>İcazəli mənbələrdən əmsalları oxu, uyğun bazarları yoxla və arbitrajı hesabla.</p></div><button className="date-btn" onClick={scan} disabled={busy==='scan'}><RefreshCw size={16}/> {busy==='scan'?'Yoxlanılır':'İndi skan et'}</button></div>
+        <div className="warning"><CircleAlert size={18}/><div><b>Doğrulama qaydası</b><span>Yalnız hadisə, seçim və hesablaşma qaydaları tam uyğunlaşdırılmış təzə əmsallar arbitraj hesabına daxil ediləcək. Xam səhifə məlumatı fürsət deyil.</span></div></div>
         <section className="stats">
-          <div className="stat-card"><div className="stat-head">Aktiv fürsətlər <span className="stat-icon"><Crosshair size={17}/></span></div><div className="stat-value">—</div><div className="stat-foot">Canlı mənbə qoşulmayıb</div></div>
-          <div className="stat-card"><div className="stat-head">Ən yüksək ROI <span className="stat-icon gold"><TrendingUp size={17}/></span></div><div className="stat-value">—</div><div className="stat-foot">Təsdiqlənmiş məlumat yoxdur</div></div>
-          <div className="stat-card"><div className="stat-head">Son yoxlama <span className="stat-icon"><Clock3 size={17}/></span></div><div className="stat-value small-value">Gözləyir</div><div className="stat-foot">Avtomatik skan aktiv deyil</div></div>
+          <div className="stat-card"><div className="stat-head">Təsdiqlənmiş fürsətlər</div><div className="stat-value">{opportunities.length}</div><div className="stat-foot">Yalnız yoxlanmış settlement state-lər</div></div>
+          <div className="stat-card"><div className="stat-head">Mənbələr qoşulub</div><div className="stat-value">{sources.filter(s=>s.connected).length}/2</div><div className="stat-foot">SportMarket və eTopaz</div></div>
+          <div className="stat-card"><div className="stat-head">Son skan</div><div className="stat-value small-value">{lastScan?fmt(lastScan):'Gözləyir'}</div><div className="stat-foot">Avtomatik yenilənmə: 10 saniyə status</div></div>
         </section>
-
-        <section className="panel">
-          <div className="panel-title"><div><div className="eyebrow">MANUAL TEST ZONASI</div><h2>Əmsal müqayisəsi <span className="pill">1X2</span></h2><p>Əmsalları daxil et — kalkulyator bütün 3 nəticəni yoxlasın.</p></div><button className="refresh" onClick={() => {setPrices(initial);setNotice('Demo əmsallar bərpa edildi')}}><RefreshCw size={15}/> Sıfırla</button></div>
-          <div className="book-tabs"><button className={filter==='all'?'selected':''} onClick={()=>setFilter('all')}>Hamısı</button><button className={filter==='SportMarket'?'selected':''} onClick={()=>setFilter('SportMarket')}>SportMarket</button><button className={filter==='eTopaz'?'selected':''} onClick={()=>setFilter('eTopaz')}>eTopaz</button><span className="market-label"><Filter size={14}/> Futbol · 1X2</span></div>
-          <div className="odds-grid"><div className="grid-head"><span>Bukmeker</span><span>1 · Ev sahibi</span><span>X · Heç-heçə</span><span>2 · Qonaq</span></div>
-            {(['SportMarket','eTopaz'] as Book[]).filter(book=>filter==='all'||filter===book).map(book=><div className="book-row" key={book}><div className="book-name"><span className={book==='SportMarket'?'book-logo sm':'book-logo et'}>{book==='SportMarket'?'S':'e'}</span><b>{book}</b></div>{outcomes.map(outcome=>{const p=prices.find(x=>x.book===book&&x.outcome===outcome)!;return <label className="odd-input" key={p.id}><input value={p.odds} inputMode="decimal" onChange={e=>updatePrice(p.id,e.target.value)} aria-label={book+' '+outcome}/></label>})}</div>)}
-          </div>
-          <div className="panel-note"><span className="muted-dot"/> Qiymətlər nümunədir. Real bukmeker əmsalları ilə əlaqə yoxdur.</div>
+        <section className="panel"><div className="panel-title"><div><div className="eyebrow">MƏNBƏLƏR</div><h2>Bookmaker bağlantıları</h2><p>Hər mənbənin öz brauzer sessiyası ayrıca saxlanılır.</p></div><button className="refresh" onClick={load}><RefreshCw size={15}/> Yenilə</button></div>
+          <div className="source-grid">{['sportmarket','etopaz'].map(id=>{const s=sources.find(x=>x.source===title(id));return <div className="source-card" key={id}><div className="source-head"><div className={s?.connected?'source-logo connected':'source-logo'}>{id==='sportmarket'?'S':'e'}</div><div><b>{title(id)}</b><small>{s?.connected?'Brauzer sessiyası açıq':'Qoşulmayıb'}</small></div><span className={s?.connected?'status ok':'status'}>{s?.connected?'CONNECTED':'OFFLINE'}</span></div><div className="source-meta"><span>Oxunan əmsallar</span><b>{s?.rowCount ?? 0}</b></div><div className="source-meta"><span>Son məlumat</span><b>{fmt(s?.lastSnapshotAt ?? null)}</b></div>{(errors[id]||s?.lastError)&&<p className="error">{errors[id]||s?.lastError}</p>}<button className="connect-btn" onClick={()=>connect(id)} disabled={!!busy}>{busy===id?'Qoşulur...':s?.connected?'Sessiya yenidən qoş':'Brauzeri aç və qoş'} <ExternalLink size={14}/></button><small className="source-url">{s?.url || (id==='sportmarket'?'https://pro.sportmarket.com/':'https://etopaz.az/')}</small></div>})}</div>
         </section>
-
-        <section className="results">
-          <div className="panel result-panel"><div className="panel-title compact"><div><div className="eyebrow">HESABLAMA MƏRKƏZİ</div><h2>Arbitraj yoxlaması</h2></div><span className="calc-badge">1X2 · 3 nəticə</span></div>
-            <div className="stake-control"><label>Ümumi məbləğ</label><div className="stake-input"><input value={stake} inputMode="decimal" onChange={e=>setStake(e.target.value)}/><span>AZN</span></div></div>
-            <div className="outcome-list">{best.map((p,i)=><div className="outcome" key={outcomes[i]}><div className="outcome-left"><span className="outcome-code">{outcomes[i]}</span><span><b>{outcomes[i]==='1'?'Ev sahibi':outcomes[i]==='X'?'Heç-heçə':'Qonaq'}</b><small>{p ? p.book : 'Əmsal yoxdur'}</small></span></div><div className="outcome-right"><b>{p ? Number(p.odds).toFixed(2) : '—'}</b><small>{calculation.stakes[i] ? 'Mərc: '+money(calculation.stakes[i]) : '—'}</small></div></div>)}</div>
-            <div className="calc-total"><span>Minimum mümkün ödəniş</span><b>{calculation.valid ? money(calculation.minPayout) : '—'}</b></div>
-            <div className="calc-total"><span>Minimum xalis nəticə</span><b className={calculation.arb?'positive':'negative'}>{calculation.valid ? (calculation.profit>=0?'+':'')+money(calculation.profit) : '—'}</b></div>
-            <div className="roi-row"><span>Hesablanmış ROI</span><strong className={calculation.arb?'positive':'negative'}>{calculation.valid ? calculation.roi.toFixed(2)+'%' : '—'}</strong></div>
-            <div className={calculation.arb?'verdict good':'verdict neutral'}>{calculation.arb?<><CheckCircle2 size={18}/><span><b>Riyazi arbitraj namizədi</b><small>Yalnız daxil edilmiş demo əmsallara əsaslanır.</small></span></>:<><CircleHelp size={18}/><span><b>Arbitraj aşkarlanmadı</b><small>Bu əmsallarla bütün nəticələrdə müsbət gəlir yoxdur.</small></span></>}</div>
-          </div>
-          <div className="panel how-panel"><div className="eyebrow">VACİB QEYD</div><h2>Riyazi fürsət ≠ zəmanətli qazanc</h2><p>Hesablamanın düzgün olması üçün eyni oyun, eyni bazar və eyni hesablaşma qaydaları uyğun gəlməlidir.</p><ul><li>Əmsallar dəyişə və ya dayandırıla bilər.</li><li>Mərc limitləri və yuvarlaqlaşdırma nəticəni dəyişə bilər.</li><li>Hər iki mərc qəbul edilməyənədək qazanc zəmanətli deyil.</li><li>Push, void və əlavə vaxt qaydaları ayrıca yoxlanmalıdır.</li></ul><div className="disclaimer"><ShieldCheck size={17}/> Tətbiq avtomatik mərc yerləşdirmir.</div></div>
+        <section className="panel"><div className="panel-title"><div><div className="eyebrow">XAM MƏLUMAT</div><h2>Oxunan əmsallar</h2><p>Bu sətirlər hələ avtomatik uyğunlaşdırılmayıb; ona görə qazanc fürsəti sayılmır.</p></div></div>
+          {snapshots.length===0?<div className="empty"><WifiOff size={22}/> Hələ məlumat yoxdur. Əvvəl mənbəni qoş, sonra skan et.</div>:snapshots.map(s=><div className="snapshot" key={s.source}><div className="snapshot-head"><b>{s.source}</b><span>{s.rowCount} sətir · {fmt(s.observedAt)}</span><span className="unverified">UNVERIFIED</span></div>{s.rows.slice(0,12).map((r,i)=><div className="raw-row" key={i}><span>{r.eventText||'Hadisə adı müəyyən edilməyib'}</span><span>{r.marketText||'Bazar müəyyən edilməyib'}</span><b>{r.rawOdds}</b></div>)}{s.rowCount>12&&<small className="muted">və daha {s.rowCount-12} əmsal...</small>}</div>)}
         </section>
-        <footer>© 2026 ORHANSCAN <span>SMART ARBITRAGE SCANNER</span><span>Analiz üçündür · Risk mövcuddur</span></footer>
+        <section className="panel"><div className="panel-title"><div><div className="eyebrow">NƏTİCƏLƏR</div><h2>Təsdiqlənmiş arbitrajlar</h2></div><span className="calc-badge">{opportunities.length} fürsət</span></div>
+          {opportunities.length===0?<div className="empty"><Wifi size={22}/> Hələ təsdiqlənmiş fürsət yoxdur. Xam əmsallar avtomatik olaraq arbitraj kimi göstərilmir.</div>:opportunities.map((o,i)=><div className="opportunity" key={i}><b>ROI {o.opportunity.guaranteedRoiPercent.toFixed(2)}%</b><span>{o.opportunity.allocations.length} seçim · minimum payout hər nəticə üçün təmin edilir</span></div>)}
+        </section>
+        <footer>© 2026 ORHANSCAN <span>REAL SOURCE CONNECTORS</span><span>Avtomatik mərc yerləşdirilmir</span></footer>
       </div>
     </main>
   </div>
 }
-
-export default App
