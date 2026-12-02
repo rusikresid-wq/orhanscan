@@ -15,7 +15,7 @@ export default function App() {
   const [message,setMessage] = useState('Backend ilə əlaqə gözlənilir')
   const [lastScan,setLastScan] = useState<string|null>(null)
   const [apiToken,setApiToken] = useState(()=>sessionStorage.getItem('orhanscan-token') || '')
-  const authHeaders = () => apiToken ? { Authorization: 'Bearer '+apiToken } : {}
+  const authHeaders = (): Record<string, string> => apiToken ? { Authorization: 'Bearer '+apiToken } : {}
 
   const load = useCallback(async () => {
     try {
